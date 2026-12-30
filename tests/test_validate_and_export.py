@@ -163,5 +163,88 @@ class UsePrevLastFrameValidationTest(unittest.TestCase):
         )
 
 
+class StoryboardEpisodeDisplayTest(unittest.TestCase):
+    def _parse_overview_table(self, md: str):
+        lines = md.splitlines()
+        header_idx = next(i for i, line in enumerate(lines) if line.startswith("| 镜头 ID |"))
+        header = [cell.strip() for cell in lines[header_idx].strip("|").split("|")]
+        sep = [cell.strip() for cell in lines[header_idx + 1].strip("|").split("|")]
+        rows = []
+        for line in lines[header_idx + 2 :]:
+            if not line.startswith("|"):
+                break
+            rows.append([cell.strip() for cell in line.strip("|").split("|")])
+        return header, sep, rows
+
+    def _make_shots_project(self, specs):
+        shots = []
+        for idx, (sid, ep, title, scene_id, seed) in enumerate(specs, start=1):
+            shots.append({
+                "id": sid,
+                "episode": ep,
+                "shot_index": idx,
+                "title": title,
+                "scene_id": scene_id,
+                "seed": seed,
+                "use_prev_last_frame": False,
+                "prompt": make_prompt(VALID_TWO),
+            })
+        return {
+            "project_name": "ep-test",
+            "project_slug": "ep-test",
+            "style_prefix": "test",
+            "video_config": {
+                "fps": 24,
+                "video_frames": 124,
+                "width": 864,
+                "height": 480,
+            },
+            "characters": [{"code": "S1"}],
+            "shots": shots,
+        }
+
+    def test_single_episode_overview_and_detail(self):
+        data = self._make_shots_project([("s1", 1, "Intro", "sc_a", 101)])
+        md = validate_and_export.render_storyboard_md(data)
+        header, sep, rows = self._parse_overview_table(md)
+        self.assertEqual(len(header), 8)
+        self.assertEqual(len(sep), 8)
+        self.assertEqual(header[1], "集数")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]), 8)
+        self.assertEqual(rows[0][0], "`s1`")
+        self.assertEqual(rows[0][1], "`1`")
+        self.assertEqual(rows[0][2], "Intro")
+        self.assertEqual(rows[0][3], "`sc_a`")
+        self.assertIn("- **集数**：`1` ｜ **场景**：`sc_a` ｜", md)
+
+    def test_multiple_episodes_interleaved_and_two_digit_preserve_order(self):
+        specs = [
+            ("ep02_a", 2, "Second ep open", "sc_b", 201),
+            ("ep01_a", 1, "First ep open", "sc_a", 101),
+            ("ep12_a", 12, "Twelfth ep open", "sc_c", 1201),
+            ("ep02_b", 2, "Second ep close", "sc_b", 202),
+            ("ep10_a", 10, "Tenth ep open", "sc_d", 1001),
+        ]
+        data = self._make_shots_project(specs)
+        md = validate_and_export.render_storyboard_md(data)
+        header, sep, rows = self._parse_overview_table(md)
+        self.assertEqual(len(header), 8)
+        self.assertEqual(len(sep), 8)
+        self.assertEqual([r[0] for r in rows], [f"`{s[0]}`" for s in specs])
+        self.assertEqual([r[1] for r in rows], [f"`{s[1]}`" for s in specs])
+        self.assertEqual([r[2] for r in rows], [s[2] for s in specs])
+        self.assertEqual([r[3] for r in rows], [f"`{s[3]}`" for s in specs])
+
+        detail_positions = []
+        for sid, ep, title, scene_id, seed in specs:
+            heading = f"## {sid}｜{title}"
+            pos = md.index(heading)
+            detail_positions.append(pos)
+            self.assertIn(f"- **集数**：`{ep}` ｜ **场景**：`{scene_id}` ｜", md[pos:])
+            self.assertIn(f"｜ **Seed**：`{seed}`", md[pos:])
+        self.assertEqual(detail_positions, sorted(detail_positions))
+
+
 if __name__ == "__main__":
     unittest.main()
